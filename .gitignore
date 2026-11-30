@@ -1,0 +1,8 @@
+ios/MacRemote.xcodeproj/
+ios/build/
+ios/Payload/
+ios/*.ipa
+server/venv/
+__pycache__/
+*.pyc
+.DS_Store
