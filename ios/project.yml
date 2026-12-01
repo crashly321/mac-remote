@@ -2,7 +2,7 @@ name: MacRemote
 options:
   bundleIdPrefix: com.example
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "18.0"   # Control Widget требует iOS 18
   createIntermediateGroups: true
 
 targets:
@@ -21,3 +21,23 @@ targets:
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGN_IDENTITY: ""
+    dependencies:
+      - target: MacRemoteControl
+
+  MacRemoteControl:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ControlWidget
+    info:
+      path: ControlWidget/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.MacRemote.ControlWidget
+        GENERATE_INFOPLIST_FILE: NO
+        SWIFT_VERSION: "5.9"
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGN_IDENTITY: ""
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
