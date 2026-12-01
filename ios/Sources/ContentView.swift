@@ -10,7 +10,7 @@ struct NowPlaying: Codable {
     let artwork: String?
 }
 
-// MARK: - Bonjour (заготовка, работает по IP)
+// MARK: - Bonjour (заготовка)
 final class BonjourDiscovery: ObservableObject {
     @Published var discoveredHost: String? = nil
     private var browser: NWBrowser?
@@ -21,10 +21,7 @@ final class BonjourDiscovery: ObservableObject {
             domain: "local."
         )
         browser = NWBrowser(for: descriptor, using: .tcp)
-        browser?.browseResultsChangedHandler = { [weak self] _, _ in
-            // Полноценный резолв endpoint → IP добавим позже.
-            // Сейчас приложение работает по ручному IP из serverIP.
-        }
+        browser?.browseResultsChangedHandler = { [weak self] _, _ in }
         browser?.start(queue: .main)
     }
 
@@ -34,12 +31,15 @@ final class BonjourDiscovery: ObservableObject {
     }
 }
 
-// MARK: - Капсульный слайдер в стиле Control Center
+// MARK: - Капсульный слайдер с onEditingChanged
 struct CapsuleSlider: View {
     @Binding var value: Double
     var range: ClosedRange<Double> = 0...100
     var systemImage: String
     var tint: Color = .white
+    var onEditingChanged: (Bool) -> Void = { _ in }
+
+    @State private var isDragging = false
 
     var body: some View {
         GeometryReader { geo in
@@ -49,20 +49,14 @@ struct CapsuleSlider: View {
             let fillWidth = max(0, min(width, width * progress))
 
             ZStack(alignment: .leading) {
-                // Фон капсулы — «стекло»
                 Capsule()
                     .fill(.ultraThinMaterial)
-                    .overlay(
-                        Capsule()
-                            .stroke(.white.opacity(0.18), lineWidth: 1)
-                    )
+                    .overlay(Capsule().stroke(.white.opacity(0.18), lineWidth: 1))
 
-                // Заполненная часть
                 Capsule()
                     .fill(tint.opacity(0.85))
                     .frame(width: fillWidth)
 
-                // Иконка слева
                 Image(systemName: systemImage)
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(.white)
@@ -73,9 +67,17 @@ struct CapsuleSlider: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { gesture in
+                        if !isDragging {
+                            isDragging = true
+                            onEditingChanged(true)
+                        }
                         let x = gesture.location.x
                         let percent = max(0, min(1, x / width))
                         value = range.lowerBound + percent * (range.upperBound - range.lowerBound)
+                    }
+                    .onEnded { _ in
+                        isDragging = false
+                        onEditingChanged(false)
                     }
             )
         }
@@ -85,9 +87,7 @@ struct CapsuleSlider: View {
 
 // MARK: - Основной экран
 struct ContentView: View {
-    // IP Mac. Если меняется — поправьте здесь или добавьте настройки позже.
     @State private var serverIP: String = "192.168.0.26"
-
     private var host: String { "http://\(serverIP):8000" }
 
     @State private var status = "Поиск сервера..."
@@ -96,13 +96,15 @@ struct ContentView: View {
     @State private var nowPlaying: NowPlaying? = nil
     @State private var artworkImage: UIImage? = nil
 
+    // Флаги «пользователь тянет ползунок» — блокируют автообновление
+    @State private var isDraggingVolume = false
+    @State private var isDraggingBrightness = false
+
     @StateObject private var bonjour = BonjourDiscovery()
     @State private var timer: Timer? = nil
 
     var body: some View {
-        // ZStack с фоном, который игнорирует safe area — убирает чёрные полосы
         ZStack {
-            // Фон на весь экран
             LinearGradient(
                 colors: [
                     Color(red: 0.10, green: 0.10, blue: 0.12),
@@ -115,35 +117,32 @@ struct ContentView: View {
 
             ScrollView {
                 VStack(spacing: 20) {
-                    // Статус
                     Text(status)
                         .font(.caption)
                         .foregroundStyle(status.contains("Connected") ? .green : .secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 4)
 
-                    // Медиа-карточка
                     mediaCard
 
-                    // Громкость
                     controlCard(
                         title: "Громкость",
                         value: $volume,
-                        systemImage: "speaker.wave.2.fill"
+                        systemImage: "speaker.wave.2.fill",
+                        isDragging: $isDraggingVolume
                     ) { newValue in
                         setVolume(Int(newValue))
                     }
 
-                    // Яркость
                     controlCard(
                         title: "Яркость",
                         value: $brightness,
-                        systemImage: "sun.max.fill"
+                        systemImage: "sun.max.fill",
+                        isDragging: $isDraggingBrightness
                     ) { newValue in
                         setBrightness(Int(newValue))
                     }
 
-                    // Ручные кнопки
                     HStack(spacing: 12) {
                         Button("Ping") { ping() }
                             .buttonStyle(.borderedProminent)
@@ -157,10 +156,9 @@ struct ContentView: View {
                     .padding(.top, 8)
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 8)      // небольшой отступ от «чёлки»
-                .padding(.bottom, 40)   // запас под home indicator
+                .padding(.top, 8)
+                .padding(.bottom, 40)
             }
-            // Позволяет контенту прокручиваться под safe area — убирает остатки полос
             .ignoresSafeArea(edges: .vertical)
         }
         .onAppear {
@@ -246,6 +244,7 @@ struct ContentView: View {
         title: String,
         value: Binding<Double>,
         systemImage: String,
+        isDragging: Binding<Bool>,
         onChange: @escaping (Double) -> Void
     ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -256,13 +255,15 @@ struct ContentView: View {
             CapsuleSlider(
                 value: value,
                 systemImage: systemImage,
-                tint: .white
+                tint: .white,
+                onEditingChanged: { editing in
+                    isDragging.wrappedValue = editing
+                    if !editing {
+                        // Пользователь отпустил палец — отправляем на сервер
+                        onChange(value.wrappedValue)
+                    }
+                }
             )
-            .onChange(of: value.wrappedValue) { _, newValue in
-                // Вызываем onChange только когда пользователь отпустил палец.
-                // Для простоты будем полагаться на кнопку «Обновить»,
-                // но при желании можно добавить debounce.
-            }
         }
         .padding(20)
         .background(
@@ -276,12 +277,12 @@ struct ContentView: View {
         )
     }
 
-    // MARK: - Автообновление
+    // MARK: - Автообновление (с учётом перетаскивания)
     private func startAutoRefresh() {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
-            fetchVolume()
-            fetchBrightness()
+            if !isDraggingVolume { fetchVolume() }
+            if !isDraggingBrightness { fetchBrightness() }
             fetchNowPlaying()
         }
     }
