@@ -1,5 +1,5 @@
-cat > ios/project.yml << 'EOF'
 name: MacRemote
+
 options:
   bundleIdPrefix: com.example
   deploymentTarget:
@@ -22,4 +22,3 @@ targets:
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGN_IDENTITY: ""
-EOF
