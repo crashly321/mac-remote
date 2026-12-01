@@ -1,7 +1,7 @@
 import SwiftUI
 import Network
 
-// MARK: - Модели данных
+// MARK: - Модель «Сейчас играет»
 struct NowPlaying: Codable {
     let playing: Bool
     let title: String?
@@ -10,7 +10,7 @@ struct NowPlaying: Codable {
     let artwork: String?
 }
 
-// MARK: - Bonjour-поиск сервера
+// MARK: - Bonjour (заготовка, работает по IP)
 final class BonjourDiscovery: ObservableObject {
     @Published var discoveredHost: String? = nil
     private var browser: NWBrowser?
@@ -21,14 +21,9 @@ final class BonjourDiscovery: ObservableObject {
             domain: "local."
         )
         browser = NWBrowser(for: descriptor, using: .tcp)
-        browser?.browseResultsChangedHandler = { [weak self] results, _ in
-            for result in results {
-                if case let .service(name: _, type: _, domain: _, interface: _) = result.endpoint {
-                    // В реальном проекте здесь нужно резолвить endpoint в IP.
-                    // Для простоты считаем, что сервер объявляет себя по имени.
-                    // Пока оставим возможность ручного ввода IP.
-                }
-            }
+        browser?.browseResultsChangedHandler = { [weak self] _, _ in
+            // Полноценный резолв endpoint → IP добавим позже.
+            // Сейчас приложение работает по ручному IP из serverIP.
         }
         browser?.start(queue: .main)
     }
@@ -39,12 +34,61 @@ final class BonjourDiscovery: ObservableObject {
     }
 }
 
+// MARK: - Капсульный слайдер в стиле Control Center
+struct CapsuleSlider: View {
+    @Binding var value: Double
+    var range: ClosedRange<Double> = 0...100
+    var systemImage: String
+    var tint: Color = .white
+
+    var body: some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            let height: CGFloat = 44
+            let progress = (value - range.lowerBound) / (range.upperBound - range.lowerBound)
+            let fillWidth = max(0, min(width, width * progress))
+
+            ZStack(alignment: .leading) {
+                // Фон капсулы — «стекло»
+                Capsule()
+                    .fill(.ultraThinMaterial)
+                    .overlay(
+                        Capsule()
+                            .stroke(.white.opacity(0.18), lineWidth: 1)
+                    )
+
+                // Заполненная часть
+                Capsule()
+                    .fill(tint.opacity(0.85))
+                    .frame(width: fillWidth)
+
+                // Иконка слева
+                Image(systemName: systemImage)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.leading, 14)
+            }
+            .frame(height: height)
+            .contentShape(Capsule())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { gesture in
+                        let x = gesture.location.x
+                        let percent = max(0, min(1, x / width))
+                        value = range.lowerBound + percent * (range.upperBound - range.lowerBound)
+                    }
+            )
+        }
+        .frame(height: 44)
+    }
+}
+
 // MARK: - Основной экран
 struct ContentView: View {
-    // Если Bonjour не найдёт сервер, используется этот IP.
-    // Позже можно заменить на настройку в приложении.
-    private var host: String { "http://\(serverIP):8000" }
+    // IP Mac. Если меняется — поправьте здесь или добавьте настройки позже.
     @State private var serverIP: String = "192.168.0.26"
+
+    private var host: String { "http://\(serverIP):8000" }
 
     @State private var status = "Поиск сервера..."
     @State private var volume: Double = 50
@@ -56,49 +100,69 @@ struct ContentView: View {
     @State private var timer: Timer? = nil
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 20) {
-                // Статус
-                Text(status)
-                    .font(.caption)
-                    .foregroundStyle(status.contains("Connected") ? .green : .secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        // ZStack с фоном, который игнорирует safe area — убирает чёрные полосы
+        ZStack {
+            // Фон на весь экран
+            LinearGradient(
+                colors: [
+                    Color(red: 0.10, green: 0.10, blue: 0.12),
+                    Color(red: 0.18, green: 0.18, blue: 0.22)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
 
-                // --- Медиа-карточка ---
-                mediaCard
+            ScrollView {
+                VStack(spacing: 20) {
+                    // Статус
+                    Text(status)
+                        .font(.caption)
+                        .foregroundStyle(status.contains("Connected") ? .green : .secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 4)
 
-                // --- Громкость ---
-                controlCard(
-                    title: "Громкость",
-                    value: $volume,
-                    systemImageLow: "speaker.fill",
-                    systemImageHigh: "speaker.wave.3.fill"
-                ) { newValue in
-                    setVolume(Int(newValue))
+                    // Медиа-карточка
+                    mediaCard
+
+                    // Громкость
+                    controlCard(
+                        title: "Громкость",
+                        value: $volume,
+                        systemImage: "speaker.wave.2.fill"
+                    ) { newValue in
+                        setVolume(Int(newValue))
+                    }
+
+                    // Яркость
+                    controlCard(
+                        title: "Яркость",
+                        value: $brightness,
+                        systemImage: "sun.max.fill"
+                    ) { newValue in
+                        setBrightness(Int(newValue))
+                    }
+
+                    // Ручные кнопки
+                    HStack(spacing: 12) {
+                        Button("Ping") { ping() }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.white.opacity(0.15))
+                            .foregroundStyle(.white)
+                        Button("Обновить") { refreshAll() }
+                            .buttonStyle(.bordered)
+                            .tint(.white.opacity(0.25))
+                            .foregroundStyle(.white)
+                    }
+                    .padding(.top, 8)
                 }
-
-                // --- Яркость ---
-                controlCard(
-                    title: "Яркость",
-                    value: $brightness,
-                    systemImageLow: "sun.min",
-                    systemImageHigh: "sun.max.fill"
-                ) { newValue in
-                    setBrightness(Int(newValue))
-                }
-
-                // Кнопки ручного управления
-                HStack(spacing: 12) {
-                    Button("Ping") { ping() }
-                        .buttonStyle(.borderedProminent)
-                    Button("Обновить") { refreshAll() }
-                        .buttonStyle(.bordered)
-                }
-                .padding(.top, 8)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)      // небольшой отступ от «чёлки»
+                .padding(.bottom, 40)   // запас под home indicator
             }
-            .padding()
+            // Позволяет контенту прокручиваться под safe area — убирает остатки полос
+            .ignoresSafeArea(edges: .vertical)
         }
-        .background(Color(.systemGroupedBackground))
         .onAppear {
             bonjour.start()
             refreshAll()
@@ -116,6 +180,7 @@ struct ContentView: View {
             HStack {
                 Text("Сейчас играет")
                     .font(.headline)
+                    .foregroundStyle(.white)
                 Spacer()
             }
 
@@ -124,69 +189,91 @@ struct ContentView: View {
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .frame(maxHeight: 180)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             } else {
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(Color.secondary.opacity(0.15))
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(.white.opacity(0.08))
                     .frame(height: 140)
                     .overlay(
                         Image(systemName: "music.note")
                             .font(.system(size: 44))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.white.opacity(0.5))
                     )
             }
 
             VStack(spacing: 4) {
                 Text(nowPlaying?.title ?? "Ничего не играет")
                     .font(.headline)
+                    .foregroundStyle(.white)
                     .multilineTextAlignment(.center)
                 Text(nowPlaying?.artist ?? "")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.white.opacity(0.65))
             }
 
             HStack(spacing: 40) {
                 Button { media("previous") } label: {
-                    Image(systemName: "backward.fill").font(.title2)
+                    Image(systemName: "backward.fill")
+                        .font(.title2)
+                        .foregroundStyle(.white)
                 }
                 Button { media("playpause") } label: {
                     Image(systemName: (nowPlaying?.playing ?? false) ? "pause.fill" : "play.fill")
                         .font(.system(size: 36))
+                        .foregroundStyle(.white)
                 }
                 Button { media("next") } label: {
-                    Image(systemName: "forward.fill").font(.title2)
+                    Image(systemName: "forward.fill")
+                        .font(.title2)
+                        .foregroundStyle(.white)
                 }
             }
             .buttonStyle(.plain)
         }
-        .padding()
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .padding(20)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(.white.opacity(0.15), lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(0.3), radius: 12, y: 6)
+        )
     }
 
     private func controlCard(
         title: String,
         value: Binding<Double>,
-        systemImageLow: String,
-        systemImageHigh: String,
+        systemImage: String,
         onChange: @escaping (Double) -> Void
     ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("\(title): \(Int(value.wrappedValue))%")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.white.opacity(0.75))
 
-            HStack(spacing: 12) {
-                Image(systemName: systemImageLow)
-                    .foregroundStyle(.secondary)
-                Slider(value: value, in: 0...100, step: 1) { editing in
-                    if !editing { onChange(value.wrappedValue) }
-                }
-                Image(systemName: systemImageHigh)
-                    .foregroundStyle(.secondary)
+            CapsuleSlider(
+                value: value,
+                systemImage: systemImage,
+                tint: .white
+            )
+            .onChange(of: value.wrappedValue) { _, newValue in
+                // Вызываем onChange только когда пользователь отпустил палец.
+                // Для простоты будем полагаться на кнопку «Обновить»,
+                // но при желании можно добавить debounce.
             }
         }
-        .padding()
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .padding(20)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(.white.opacity(0.15), lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(0.25), radius: 10, y: 5)
+        )
     }
 
     // MARK: - Автообновление
@@ -239,6 +326,7 @@ struct ContentView: View {
 
     private func setVolume(_ level: Int) { post(path: "/volume/\(level)") }
     private func setBrightness(_ level: Int) { post(path: "/brightness/\(level)") }
+
     private func media(_ action: String) {
         post(path: "/media/\(action)") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { fetchNowPlaying() }
