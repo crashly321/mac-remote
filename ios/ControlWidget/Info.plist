@@ -21,6 +21,8 @@
     <dict>
         <key>NSExtensionPointIdentifier</key>
         <string>com.apple.widgetkit-extension</string>
+        <key>NSExtensionPrincipalClass</key>
+        <string>$(PRODUCT_MODULE_NAME).MacRemoteControlBundle</string>
     </dict>
 </dict>
 </plist>
